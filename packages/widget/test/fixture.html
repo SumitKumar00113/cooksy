@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Widget interaction fixture</title>
+    <script id="recipe-data" type="application/ld+json">
+      {
+        "@graph": [
+          {
+            "@type": "Recipe",
+            "name": "Basmati rice <img src=x onerror=alert(1)>",
+            "recipeYield": "Serves 4",
+            "recipeIngredient": [
+              "2 cups basmati rice",
+              "1 cup plus 2 tbsp milk",
+              "Salt to taste"
+            ]
+          }
+        ]
+      }
+    </script>
+    <script>
+      const fixtureMode = new URLSearchParams(location.search).get("recipe");
+      const recipeData = document.getElementById("recipe-data");
+      if (fixtureMode === "missing") recipeData.remove();
+      if (fixtureMode === "malformed") recipeData.textContent = "{broken";
+    </script>
+    <script defer src="../dist/cooksy-widget.js"></script>
+    <style>
+      body {
+        color: #23312a;
+        font: 16px/1.6 Georgia, "Times New Roman", serif;
+        margin: 0;
+        padding: 48px max(24px, calc((100vw - 760px) / 2));
+      }
+      h1 { font-size: clamp(32px, 6vw, 56px); line-height: 1.05; }
+      p { max-width: 62ch; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p>Widget interaction fixture · test page only</p>
+      <h1>Rice for the weeknight table</h1>
+      <p>This page checks that the shopping panel stays inside its Shadow DOM
+        and leaves the recipe page intact.</p>
+    </main>
+  </body>
+</html>
