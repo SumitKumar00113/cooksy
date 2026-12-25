@@ -7,7 +7,7 @@
     "typescript": "^7.1.2"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test packages/shared/test/ingredient-parser.test.ts packages/shared/test/ingredient-scaler.test.ts packages/widget/test/recipe-jsonld.test.ts",
-    "typecheck": "tsc --project packages/shared/tsconfig.json && tsc --project packages/widget/tsconfig.json"
+    "test": "node --experimental-strip-types --test packages/shared/test/ingredient-parser.test.ts packages/shared/test/ingredient-scaler.test.ts packages/widget/test/recipe-jsonld.test.ts packages/widget/test/analytics.test.ts",
+    "typecheck": "tsc --project packages/shared/tsconfig.json && tsc --project packages/widget/tsconfig.json && corepack pnpm --filter @cooksy/api build"
   }
 }

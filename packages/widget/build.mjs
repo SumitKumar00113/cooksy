@@ -8,9 +8,11 @@ const outputDirectory = resolve(widgetDirectory, "dist");
 const intermediateDirectory = resolve(outputDirectory, ".build");
 const demoDirectory = resolve(widgetDirectory, "demo");
 const moduleFiles = [
+  resolve(intermediateDirectory, "packages", "shared", "src", "recipe-url.js"),
   resolve(intermediateDirectory, "packages", "shared", "src", "ingredient-parser.js"),
   resolve(intermediateDirectory, "packages", "shared", "src", "ingredient-scaler.js"),
   resolve(intermediateDirectory, "packages", "widget", "src", "recipe-jsonld.js"),
+  resolve(intermediateDirectory, "packages", "widget", "src", "analytics.js"),
   resolve(intermediateDirectory, "packages", "widget", "src", "index.js"),
 ];
 

@@ -1,4 +1,33 @@
 (() => {
+const trackingParameters = new Set([
+    "fbclid",
+    "gclid",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "msclkid",
+    "mc_cid",
+    "mc_eid",
+    "_ga",
+    "_gl",
+]);
+function normalizeRecipeUrl(value) {
+    const url = new URL(value);
+    if (!["http:", "https:"].includes(url.protocol) ||
+        url.username ||
+        url.password) {
+        throw new TypeError("Recipe URL must use HTTP or HTTPS without credentials.");
+    }
+    for (const key of [...url.searchParams.keys()]) {
+        const normalizedKey = key.toLowerCase();
+        if (normalizedKey.startsWith("utm_") || trackingParameters.has(normalizedKey)) {
+            url.searchParams.delete(key);
+        }
+    }
+    url.hash = "";
+    return url.toString();
+}
+
 const fractionValues = {
     "¼": 1 / 4,
     "½": 1 / 2,
@@ -440,6 +469,99 @@ function parseRecipeJsonLd(source) {
     return findRecipe(value, new Set());
 }
 
+function createWidgetAnalytics(script, pageUrl, fetcher = globalThis.fetch) {
+    if (!script)
+        return null;
+    const siteKey = script.getAttribute("data-site-key")?.trim();
+    if (!siteKey)
+        return null;
+    const publicKey = siteKey;
+    let baseUrl;
+    let recipeUrl;
+    let pageViewId;
+    try {
+        baseUrl = new URL(script.getAttribute("data-api-url") || new URL(script.src, pageUrl).origin);
+        if (!["http:", "https:"].includes(baseUrl.protocol)) {
+            throw new TypeError("Unsupported API URL protocol.");
+        }
+        if (baseUrl.username || baseUrl.password) {
+            throw new TypeError("API URL must not contain credentials.");
+        }
+        recipeUrl = normalizeRecipeUrl(pageUrl);
+        pageViewId = globalThis.crypto.randomUUID();
+    }
+    catch {
+        console.warn("[Cooksy] Analytics is unavailable; the widget remains usable.");
+        return null;
+    }
+    let warned = false;
+    const warn = () => {
+        if (warned)
+            return;
+        warned = true;
+        console.warn("[Cooksy] Analytics is unavailable; the widget remains usable.");
+    };
+    let configRequest;
+    function isEnabled() {
+        if (!configRequest) {
+            configRequest = Promise.resolve()
+                .then(() => fetcher(new URL("/v1/widgets/config", baseUrl), {
+                headers: { "x-site-key": publicKey },
+                credentials: "omit",
+                referrerPolicy: "no-referrer",
+                cache: "no-store",
+                signal: AbortSignal.timeout(2_000),
+            }))
+                .then(async (response) => {
+                if (!response.ok)
+                    throw new Error("Widget config request failed.");
+                const config = await response.json();
+                return (typeof config === "object" &&
+                    config !== null &&
+                    "enabled" in config &&
+                    config.enabled === true);
+            })
+                .catch(() => {
+                warn();
+                return false;
+            });
+        }
+        return configRequest;
+    }
+    async function send(type) {
+        if (!(await isEnabled()))
+            return;
+        try {
+            const response = await fetcher(new URL("/v1/events", baseUrl), {
+                method: "POST",
+                headers: {
+                    "content-type": "application/json",
+                    "x-site-key": publicKey,
+                },
+                credentials: "omit",
+                referrerPolicy: "no-referrer",
+                body: JSON.stringify({
+                    eventId: globalThis.crypto.randomUUID(),
+                    pageViewId,
+                    recipeUrl,
+                    type,
+                    time: new Date().toISOString(),
+                }),
+                keepalive: true,
+                signal: AbortSignal.timeout(2_000),
+            });
+            if (!response.ok)
+                throw new Error("Widget event request failed.");
+        }
+        catch {
+            warn();
+        }
+    }
+    const analytics = { track: (type) => void send(type) };
+    analytics.track("widget_view");
+    return analytics;
+}
+
 const widgetStyles = `
   :host {
     all: initial;
@@ -655,7 +777,7 @@ function findRecipeOnPage() {
 function reportWidgetError(error) {
     console.error("[Cooksy] The recipe widget could not start.", error);
 }
-function mountWidget(recipe) {
+function mountWidget(recipe, analytics) {
     const host = createElement("div");
     host.setAttribute("data-cooksy-widget", "");
     const shadow = host.attachShadow({ mode: "open" });
@@ -813,6 +935,7 @@ function mountWidget(recipe) {
                 throw new Error("Clipboard access is unavailable in this browser.");
             }
             await navigator.clipboard.writeText(text);
+            analytics?.track("list_copied");
             setMessage("Shopping list copied.");
         }
         catch (error) {
@@ -832,6 +955,7 @@ function mountWidget(recipe) {
         }
         try {
             await navigator.share({ title: recipe.title, text });
+            analytics?.track("list_shared");
             setMessage("Shopping list shared.");
         }
         catch (error) {
@@ -845,7 +969,10 @@ function mountWidget(recipe) {
             setMessage("Could not share the list. Try copying it instead.", true);
         }
     }
-    trigger.addEventListener("click", openPanel);
+    trigger.addEventListener("click", () => {
+        analytics?.track("widget_open");
+        openPanel();
+    });
     closeButton.addEventListener("click", closePanel);
     backdrop.addEventListener("click", closePanel);
     servingsSelect.addEventListener("change", () => {
@@ -892,6 +1019,9 @@ function mountWidget(recipe) {
 function startWidget() {
     if (typeof document === "undefined" || !document.documentElement)
         return;
+    const widgetScript = document.currentScript instanceof HTMLScriptElement
+        ? document.currentScript
+        : document.querySelector("script[data-site-key]");
     let observer = null;
     const tryMount = () => {
         try {
@@ -903,7 +1033,7 @@ function startWidget() {
             if (!recipe || !document.body)
                 return;
             observer?.disconnect();
-            mountWidget(recipe);
+            mountWidget(recipe, createWidgetAnalytics(widgetScript, location.href));
         }
         catch (error) {
             observer?.disconnect();

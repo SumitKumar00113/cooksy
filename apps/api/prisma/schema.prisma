@@ -1,0 +1,52 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum EventType {
+  widget_view
+  widget_open
+  list_copied
+  list_shared
+}
+
+model Site {
+  id            String       @id @default(uuid()) @db.Uuid
+  name          String       @db.VarChar(120)
+  publicKey     String       @unique @map("public_key") @db.VarChar(80)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  domains       SiteDomain[]
+  events        Event[]
+
+  @@map("sites")
+}
+
+model SiteDomain {
+  id        String   @id @default(uuid()) @db.Uuid
+  siteId    String   @map("site_id") @db.Uuid
+  domain    String   @db.VarChar(253)
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@unique([siteId, domain])
+  @@index([domain])
+  @@map("site_domains")
+}
+
+model Event {
+  id         String    @id @default(uuid()) @db.Uuid
+  eventId    String    @unique @map("event_id") @db.Uuid
+  pageViewId String    @map("page_view_id") @db.Uuid
+  siteId     String    @map("site_id") @db.Uuid
+  recipeUrl  String    @map("recipe_url") @db.VarChar(2048)
+  type       EventType
+  time       DateTime  @db.Timestamptz(3)
+  site       Site      @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@index([siteId, time])
+  @@index([siteId, recipeUrl, time])
+  @@map("events")
+}

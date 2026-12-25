@@ -3,6 +3,10 @@ import {
   getServingOptions,
   scaleIngredient,
 } from "../../shared/src/ingredient-scaler.ts";
+import {
+  createWidgetAnalytics,
+  type WidgetAnalyticsEvent,
+} from "./analytics.ts";
 import { parseRecipeJsonLd, type RecipeData } from "./recipe-jsonld.ts";
 
 const widgetStyles = `
@@ -230,7 +234,10 @@ function reportWidgetError(error: unknown): void {
   console.error("[Cooksy] The recipe widget could not start.", error);
 }
 
-function mountWidget(recipe: RecipeData): void {
+function mountWidget(
+  recipe: RecipeData,
+  analytics: { track: (type: WidgetAnalyticsEvent) => void } | null,
+): void {
   const host = createElement("div");
   host.setAttribute("data-cooksy-widget", "");
   const shadow = host.attachShadow({ mode: "open" });
@@ -414,6 +421,7 @@ function mountWidget(recipe: RecipeData): void {
         throw new Error("Clipboard access is unavailable in this browser.");
       }
       await navigator.clipboard.writeText(text);
+      analytics?.track("list_copied");
       setMessage("Shopping list copied.");
     } catch (error) {
       console.error("[Cooksy] Could not copy the shopping list.", error);
@@ -433,6 +441,7 @@ function mountWidget(recipe: RecipeData): void {
     }
     try {
       await navigator.share({ title: recipe.title, text });
+      analytics?.track("list_shared");
       setMessage("Shopping list shared.");
     } catch (error) {
       if (
@@ -448,7 +457,10 @@ function mountWidget(recipe: RecipeData): void {
     }
   }
 
-  trigger.addEventListener("click", openPanel);
+  trigger.addEventListener("click", () => {
+    analytics?.track("widget_open");
+    openPanel();
+  });
   closeButton.addEventListener("click", closePanel);
   backdrop.addEventListener("click", closePanel);
   servingsSelect.addEventListener("change", () => {
@@ -498,6 +510,10 @@ function mountWidget(recipe: RecipeData): void {
 
 function startWidget(): void {
   if (typeof document === "undefined" || !document.documentElement) return;
+  const widgetScript =
+    document.currentScript instanceof HTMLScriptElement
+      ? document.currentScript
+      : document.querySelector<HTMLScriptElement>("script[data-site-key]");
 
   let observer: MutationObserver | null = null;
   const tryMount = (): void => {
@@ -509,7 +525,10 @@ function startWidget(): void {
       const recipe = findRecipeOnPage();
       if (!recipe || !document.body) return;
       observer?.disconnect();
-      mountWidget(recipe);
+      mountWidget(
+        recipe,
+        createWidgetAnalytics(widgetScript, location.href),
+      );
     } catch (error) {
       observer?.disconnect();
       reportWidgetError(error);
