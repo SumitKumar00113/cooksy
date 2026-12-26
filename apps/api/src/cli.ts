@@ -2,6 +2,11 @@ import { InputError } from "./validation.ts";
 import { prisma } from "./db.ts";
 import { createSite } from "./sites.ts";
 import { getSevenDayReport } from "./report.ts";
+import {
+  createShop,
+  deleteOrderPersonalDetails,
+  rotateShopPrivateToken,
+} from "./orders.ts";
 
 function parseOptions(args: string[]): Map<string, string[]> {
   const options = new Map<string, string[]>();
@@ -57,6 +62,70 @@ async function run(): Promise<void> {
     console.log(`Site key: ${result.publicKey}`);
     return;
   }
+  if (command === "shop:add") {
+    allowOnly(options, ["--site-key", "--name"]);
+    const baseUrl = new URL(
+      process.env.PUBLIC_BASE_URL ??
+        `http://localhost:${process.env.API_PORT ?? "3000"}`,
+    );
+    if (
+      !["http:", "https:"].includes(baseUrl.protocol) ||
+      baseUrl.username ||
+      baseUrl.password ||
+      baseUrl.pathname !== "/" ||
+      baseUrl.search ||
+      baseUrl.hash ||
+      (baseUrl.protocol !== "https:" &&
+        !["localhost", "127.0.0.1", "::1"].includes(baseUrl.hostname))
+    ) {
+      throw new InputError(
+        "PUBLIC_BASE_URL must be an HTTPS origin, or an HTTP localhost origin for development.",
+      );
+    }
+    const result = await createShop(
+      prisma,
+      oneOption(options, "--site-key"),
+      oneOption(options, "--name"),
+    );
+    console.log(`Shop: ${result.name}`);
+    console.log(`Private shop link: ${new URL(`/shop/#${result.privateToken}`, baseUrl).href}`);
+    return;
+  }
+  if (command === "shop:rotate-link") {
+    allowOnly(options, ["--site-key"]);
+    const baseUrl = new URL(
+      process.env.PUBLIC_BASE_URL ??
+        `http://localhost:${process.env.API_PORT ?? "3000"}`,
+    );
+    if (
+      !["http:", "https:"].includes(baseUrl.protocol) ||
+      baseUrl.username ||
+      baseUrl.password ||
+      baseUrl.pathname !== "/" ||
+      baseUrl.search ||
+      baseUrl.hash ||
+      (baseUrl.protocol !== "https:" &&
+        !["localhost", "127.0.0.1", "::1"].includes(baseUrl.hostname))
+    ) {
+      throw new InputError(
+        "PUBLIC_BASE_URL must be an HTTPS origin, or an HTTP localhost origin for development.",
+      );
+    }
+    const result = await rotateShopPrivateToken(
+      prisma,
+      oneOption(options, "--site-key"),
+    );
+    console.log(`Shop: ${result.name}`);
+    console.log(`New private shop link: ${new URL(`/shop/#${result.privateToken}`, baseUrl).href}`);
+    return;
+  }
+  if (command === "order:delete-personal-details") {
+    allowOnly(options, ["--order-id"]);
+    const orderId = oneOption(options, "--order-id");
+    await deleteOrderPersonalDetails(prisma, orderId);
+    console.log(`Personal details deleted for order ${orderId}.`);
+    return;
+  }
   if (command === "report") {
     allowOnly(options, ["--site-key"]);
     const publicKey = oneOption(options, "--site-key");
@@ -76,7 +145,7 @@ async function run(): Promise<void> {
     return;
   }
   throw new InputError(
-    "Usage: site:add --name <name> --domain <domain> [--domain <domain>] | report --site-key <key>",
+    "Usage: site:add --name <name> --domain <domain> [--domain <domain>] | shop:add --site-key <key> --name <name> | shop:rotate-link --site-key <key> | order:delete-personal-details --order-id <id> | report --site-key <key>",
   );
 }
 

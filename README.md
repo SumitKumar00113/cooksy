@@ -92,8 +92,18 @@ Other `apps/` services remain unchanged.
    ```
 
    The command stores exact allowed hostnames; it accepts repeated `--domain`
-   options. For the demo, temporarily add `data-site-key="<printed-key>"` and
-   `data-api-url="http://localhost:3000"` to its widget script tag. No key means
+   options. To enable the local-shop order demo for that site, add its one test
+   shop:
+
+   ```sh
+   corepack pnpm --filter @cooksy/api shop:add -- --site-key "<printed-key>" --name "Local test shop"
+   ```
+
+   Keep the private shop URL printed by this command private. The reader's
+   private order URL is shown after submission and has a **Copy link** button.
+   Ordering is only shown for sites with a test shop. For the demo, temporarily
+   add `data-site-key="<printed-key>"` and
+   `data-api-url="http://localhost:3000"` to the widget script tag. No key means
    the widget makes no analytics requests.
 
 5. In separate terminals, run the API and widget demo:
@@ -115,6 +125,9 @@ Other `apps/` services remain unchanged.
 
    Each recipe row counts distinct page views with a view, an open, and a
    copy/share action. Repeated copies or shares on one page-view count once.
+   Orders are not included in analytics. See [docs/API.md](docs/API.md) for the
+   private shop/order pages, allowed status transitions, and the command to
+   delete an order's personal details.
 
 ### Tests and type checks
 
@@ -125,6 +138,15 @@ test exercises the HTTP endpoints and Prisma against PostgreSQL:
 corepack pnpm test
 corepack pnpm --filter @cooksy/api test
 corepack pnpm typecheck
+```
+
+The API tests create unique temporary sites and remove only those records;
+they do not reset the database. To run the browser regression test for accepting
+a shop price, install Playwright's Chromium once and run:
+
+```sh
+corepack pnpm --filter @cooksy/api exec playwright install chromium
+corepack pnpm --filter @cooksy/api test:browser
 ```
 
 The API integration test is skipped when `DATABASE_URL` is not configured;

@@ -8,17 +8,23 @@
     "start": "node --env-file=../../.env --experimental-strip-types src/server.ts",
     "dev": "node --env-file=../../.env --experimental-strip-types src/server.ts",
     "test": "node --env-file-if-exists=../../.env --experimental-strip-types --test test/*.test.ts",
+    "test:browser": "playwright test --config playwright.config.ts",
     "db:generate": "prisma generate --schema prisma/schema.prisma",
     "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
     "site:add": "node --env-file=../../.env --experimental-strip-types src/cli.ts site:add",
+    "shop:add": "node --env-file=../../.env --experimental-strip-types src/cli.ts shop:add",
+    "shop:rotate-link": "node --env-file=../../.env --experimental-strip-types src/cli.ts shop:rotate-link",
+    "order:delete-personal-details": "node --env-file=../../.env --experimental-strip-types src/cli.ts order:delete-personal-details",
     "report": "node --env-file=../../.env --experimental-strip-types src/cli.ts report"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "qrcode-generator": "1.4.4"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@types/node": "24.19.5",
     "@types/pg": "8.23.1",
     "prisma": "7.10.1"

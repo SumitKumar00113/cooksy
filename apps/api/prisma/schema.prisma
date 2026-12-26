@@ -14,22 +14,33 @@ enum EventType {
   list_shared
 }
 
+enum OrderStatus {
+  requested
+  priced
+  accepted
+  delivered
+  rejected
+  cancelled
+}
+
 model Site {
-  id            String       @id @default(uuid()) @db.Uuid
-  name          String       @db.VarChar(120)
-  publicKey     String       @unique @map("public_key") @db.VarChar(80)
-  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  domains       SiteDomain[]
-  events        Event[]
+  id              String       @id @default(uuid()) @db.Uuid
+  name            String       @db.VarChar(120)
+  publicKey       String       @unique @map("public_key") @db.VarChar(80)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  orderingEnabled Boolean      @default(false) @map("ordering_enabled")
+  domains         SiteDomain[]
+  events          Event[]
+  shop            Shop?
 
   @@map("sites")
 }
 
 model SiteDomain {
-  id        String   @id @default(uuid()) @db.Uuid
-  siteId    String   @map("site_id") @db.Uuid
-  domain    String   @db.VarChar(253)
-  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  id     String @id @default(uuid()) @db.Uuid
+  siteId String @map("site_id") @db.Uuid
+  domain String @db.VarChar(253)
+  site   Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
 
   @@unique([siteId, domain])
   @@index([domain])
@@ -49,4 +60,40 @@ model Event {
   @@index([siteId, time])
   @@index([siteId, recipeUrl, time])
   @@map("events")
+}
+
+model Shop {
+  id               String   @id @default(uuid()) @db.Uuid
+  siteId           String   @unique @map("site_id") @db.Uuid
+  name             String   @db.VarChar(120)
+  privateTokenHash String   @unique @map("private_token_hash") @db.VarChar(64)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  site             Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  orders           Order[]
+
+  @@map("shops")
+}
+
+model Order {
+  id               String      @id @default(uuid()) @db.Uuid
+  shopId           String      @map("shop_id") @db.Uuid
+  submissionKey    String      @unique @map("submission_key") @db.Uuid
+  privateTokenHash String      @unique @map("private_token_hash") @db.VarChar(64)
+  status           OrderStatus @default(requested)
+  name             String?     @db.VarChar(120)
+  phone            String?     @db.VarChar(32)
+  address          String?     @db.VarChar(500)
+  shareConsentAt   DateTime?   @map("share_consent_at") @db.Timestamptz(3)
+  recipeUrl        String      @map("recipe_url") @db.VarChar(2048)
+  recipeName       String      @map("recipe_name") @db.VarChar(200)
+  websiteName      String      @map("website_name") @db.VarChar(120)
+  servings         String      @db.VarChar(80)
+  ingredients      Json        @db.JsonB
+  pricePaise       Int?        @map("price_paise")
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  shop             Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, status, createdAt])
+  @@map("orders")
 }

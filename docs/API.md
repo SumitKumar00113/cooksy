@@ -74,3 +74,59 @@ that site's database ID.
 Telemetry calls from the widget are fire-and-forget and have short timeouts.
 No site key means no config or event request. Analytics failures do not block
 the recipe panel, copy, or share behavior.
+
+## Local-shop ordering
+
+Add one test shop for a site with ordering enabled:
+
+```sh
+corepack pnpm --filter @cooksy/api shop:add -- --site-key "cooksy_pk_..." --name "Local test shop"
+```
+
+The command prints the shop's private page URL once. Set `PUBLIC_BASE_URL` in
+the repository `.env` to the origin users should use for private order/shop
+links (locally, `http://localhost:3000`). Do not share or log private URLs.
+If a shop link is lost or invalid, rotate it with the site's public key; this
+revokes any previously issued shop link and prints a new one once:
+
+```sh
+corepack pnpm --filter @cooksy/api shop:rotate-link -- --site-key "cooksy_pk_..."
+```
+
+The widget asks for the reader's name, phone, address, and explicit consent.
+It submits only checked ingredient lines, the selected servings, and the
+recipe snapshot. The API does not write order/contact data to analytics. A
+site's `orderingEnabled` config is false until its one test shop is added.
+Order submission is limited to 10 requests per minute per client address,
+in addition to the API's general request limit.
+
+| Request | Purpose |
+| --- | --- |
+| `POST /v1/orders` with the site key | Create an order; a submission UUID makes retries idempotent |
+| `GET /v1/orders` with `X-Order-Token` | Read the status and price from the reader's private link |
+| `POST /v1/orders/accept` with `X-Order-Token` | Accept a priced order |
+| `POST /v1/orders/cancel` with `X-Order-Token` | Cancel a requested or priced order |
+| `GET /v1/shop/orders` with `X-Shop-Token` | List only the authenticated shop's orders |
+| `POST /v1/shop/orders/{id}/price` with `X-Shop-Token` | Set a total rupee price on a requested order |
+| `POST /v1/shop/orders/{id}/reject` with `X-Shop-Token` | Reject a requested order |
+| `POST /v1/shop/orders/{id}/deliver` with `X-Shop-Token` | Mark an accepted order delivered |
+| `GET /v1/shop/orders/{id}/sheet` with `X-Shop-Token` | Render the printable greeting, saved recipe/items, and recipe QR code |
+
+The private links are `/shop/#<private-token>` and `/order/#<private-token>`.
+Tokens live in URL fragments, so the browser does not send them in page
+requests or referrers; the page scripts use private-token headers for API
+requests. Pages send `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex`,
+and `Cache-Control: no-store`; tokens are stored as SHA-256 hashes. The server
+accepts only `requested → priced|rejected|cancelled`,
+`priced → accepted|cancelled`, and `accepted → delivered`. All other
+transitions fail with `409`.
+
+Remove a saved order's name, phone, address, and consent timestamp without
+deleting the order:
+
+```sh
+corepack pnpm --filter @cooksy/api order:delete-personal-details -- --order-id "<order-uuid>"
+```
+
+Order integration tests use the configured PostgreSQL database and clean up
+only the test sites they create; they do not reset the database.

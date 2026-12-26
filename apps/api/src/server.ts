@@ -9,6 +9,21 @@ import {
   parseOrigin,
   validateEvent,
 } from "./validation.ts";
+import {
+  acceptPricedOrder,
+  cancelReaderOrder,
+  createOrder,
+  deliverShopOrder,
+  getPrivateOrder,
+  getShopOrders,
+  rejectShopOrder,
+  setOrderPrice,
+} from "./orders.ts";
+import {
+  renderOrderPage,
+  renderPrintSheet,
+  renderShopPage,
+} from "./private-pages.ts";
 
 const maxBodyBytes = 8 * 1024;
 const allowedHeaders = "content-type,x-site-key";
@@ -112,7 +127,7 @@ function setCorsHeaders(response: ServerResponse, origin: string): void {
 async function siteForRequest(
   prisma: PrismaClient,
   request: IncomingMessage,
-): Promise<{ siteId: string; origin: URL }> {
+): Promise<{ siteId: string; origin: URL; orderingEnabled: boolean }> {
   const key = request.headers["x-site-key"];
   if (typeof key !== "string" || key.length < 20 || key.length > 80) {
     throw new HttpError(401, "A valid site key is required.");
@@ -136,7 +151,7 @@ async function siteForRequest(
   ) {
     throw new HttpError(403, "HTTPS is required for non-local origins.");
   }
-  return { siteId: site.id, origin };
+  return { siteId: site.id, origin, orderingEnabled: site.orderingEnabled };
 }
 
 function isDuplicateEvent(error: unknown): boolean {
@@ -149,6 +164,7 @@ function isDuplicateEvent(error: unknown): boolean {
 export interface ApiServerOptions {
   prismaClient?: PrismaClient;
   requestsPerMinute?: number;
+  orderRequestsPerMinute?: number;
 }
 
 export function createApiServer(
@@ -159,6 +175,10 @@ export function createApiServer(
     throw new Error("A Prisma client must be provided to create the API server.");
   }
   const limiter = new MemoryRateLimiter(options.requestsPerMinute ?? 120, 60_000);
+  const orderLimiter = new MemoryRateLimiter(
+    options.orderRequestsPerMinute ?? 10,
+    60_000,
+  );
 
   return createHttpServer(async (request, response) => {
     const remoteAddress = request.socket.remoteAddress ?? "unknown";
@@ -175,9 +195,35 @@ export function createApiServer(
         throw new HttpError(400, "Request path is invalid.");
       }
 
+      if (
+        pathname === "/shop/" ||
+        pathname === "/order/" ||
+        pathname.startsWith("/v1/orders") ||
+        pathname.startsWith("/v1/shop/")
+      ) {
+        setPrivatePageHeaders(response);
+      }
+
+      if (request.method === "GET" && pathname === "/shop/") {
+        sendPrivateHtml(response, renderShopPage());
+        return;
+      }
+
+      if (request.method === "GET" && pathname === "/order/") {
+        sendPrivateHtml(response, renderOrderPage());
+        return;
+      }
+
+      if (request.method === "POST" && pathname === "/v1/orders") {
+        if (!orderLimiter.allow(remoteAddress)) {
+          sendJson(response, 429, { error: "Too many order requests." });
+          return;
+        }
+      }
+
       if (request.method === "OPTIONS") {
         if (
-          !["/v1/widgets/config", "/v1/events"].includes(pathname)
+          !["/v1/widgets/config", "/v1/events", "/v1/orders"].includes(pathname)
         ) {
           throw new HttpError(404, "Not found.");
         }
@@ -225,9 +271,89 @@ export function createApiServer(
         request.method === "GET" &&
         pathname === "/v1/widgets/config"
       ) {
-        const { origin } = await siteForRequest(database, request);
+        const { origin, orderingEnabled } = await siteForRequest(database, request);
         setCorsHeaders(response, origin.origin);
-        sendJson(response, 200, { enabled: true });
+        sendJson(response, 200, { enabled: true, orderingEnabled });
+        return;
+      }
+
+      if (request.method === "POST" && pathname === "/v1/orders") {
+        const { siteId, origin } = await siteForRequest(database, request);
+        setCorsHeaders(response, origin.origin);
+        const input = await readJsonBody(request);
+        const created = await createOrder(database, siteId, input, origin);
+        sendPrivateJson(response, created.duplicate ? 200 : 201, created);
+        return;
+      }
+
+      if (request.method === "GET" && pathname === "/v1/orders") {
+        const privateToken = requirePrivateTokenHeader(request, "x-order-token");
+        const order = await getPrivateOrder(database, privateToken);
+        sendPrivateJson(response, 200, order);
+        return;
+      }
+
+      const orderActionMatch = pathname.match(/^\/v1\/orders\/(accept|cancel)$/);
+      if (request.method === "POST" && orderActionMatch) {
+        const [, action] = orderActionMatch;
+        const privateToken = requirePrivateTokenHeader(request, "x-order-token");
+        const order =
+          action === "accept"
+            ? await acceptPricedOrder(database, privateToken)
+            : await cancelReaderOrder(database, privateToken);
+        sendPrivateJson(response, 200, order);
+        return;
+      }
+
+      if (request.method === "GET" && pathname === "/v1/shop/orders") {
+        const privateToken = requirePrivateTokenHeader(request, "x-shop-token");
+        const orders = await getShopOrders(database, privateToken);
+        sendPrivateJson(response, 200, { orders });
+        return;
+      }
+
+      const shopOrderActionMatch = pathname.match(
+        /^\/v1\/shop\/orders\/([a-f0-9-]{36})\/(price|reject|deliver|sheet)$/i,
+      );
+      if (request.method === "GET" && shopOrderActionMatch?.[2] === "sheet") {
+        const [, orderId] = shopOrderActionMatch;
+        const privateToken = requirePrivateTokenHeader(request, "x-shop-token");
+        const html = await renderPrintSheet(database, privateToken, orderId);
+        sendPrivateHtml(response, html);
+        return;
+      }
+      if (
+        request.method === "POST" &&
+        shopOrderActionMatch &&
+        shopOrderActionMatch[2] !== "sheet"
+      ) {
+        const [, orderId, action] = shopOrderActionMatch;
+        const privateToken = requirePrivateTokenHeader(request, "x-shop-token");
+        if (action === "price") {
+          const input = await readJsonBody(request);
+          if (
+            !input ||
+            typeof input !== "object" ||
+            Array.isArray(input) ||
+            Object.keys(input).length !== 1 ||
+            !("priceRupees" in input)
+          ) {
+            throw new InputError("A total price in rupees is required.");
+          }
+          const result = await setOrderPrice(
+            database,
+            privateToken,
+            orderId,
+            input.priceRupees,
+          );
+          sendPrivateJson(response, 200, result);
+          return;
+        }
+        const result =
+          action === "reject"
+            ? await rejectShopOrder(database, privateToken, orderId)
+            : await deliverShopOrder(database, privateToken, orderId);
+        sendPrivateJson(response, 200, result);
         return;
       }
 
@@ -254,6 +380,7 @@ export function createApiServer(
             sendJson(response, 202, { accepted: true, duplicate: true });
             return;
           }
+
           throw error;
         }
         return;
@@ -273,6 +400,40 @@ export function createApiServer(
       }
     }
   });
+}
+
+function sendPrivateJson(
+  response: ServerResponse,
+  statusCode: number,
+  value: unknown,
+): void {
+  setPrivatePageHeaders(response);
+  sendJson(response, statusCode, value);
+}
+
+function setPrivatePageHeaders(response: ServerResponse): void {
+  response.setHeader("referrer-policy", "no-referrer");
+  response.setHeader("x-robots-tag", "noindex, nofollow, noarchive");
+  response.setHeader("cache-control", "no-store");
+}
+
+function sendPrivateHtml(response: ServerResponse, html: string): void {
+  setPrivatePageHeaders(response);
+  response.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+  });
+  response.end(html);
+}
+
+function requirePrivateTokenHeader(
+  request: IncomingMessage,
+  name: string,
+): string {
+  const token = request.headers[name];
+  if (typeof token !== "string") {
+    throw new HttpError(401, "A valid private link is required.");
+  }
+  return token;
 }
 
 if (

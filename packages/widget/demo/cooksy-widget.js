@@ -495,6 +495,7 @@ function createWidgetAnalytics(script, pageUrl, fetcher = globalThis.fetch) {
         return null;
     }
     let warned = false;
+    let configurationUnavailable = false;
     const warn = () => {
         if (warned)
             return;
@@ -502,7 +503,7 @@ function createWidgetAnalytics(script, pageUrl, fetcher = globalThis.fetch) {
         console.warn("[Cooksy] Analytics is unavailable; the widget remains usable.");
     };
     let configRequest;
-    function isEnabled() {
+    function getConfiguration() {
         if (!configRequest) {
             configRequest = Promise.resolve()
                 .then(() => fetcher(new URL("/v1/widgets/config", baseUrl), {
@@ -516,20 +517,24 @@ function createWidgetAnalytics(script, pageUrl, fetcher = globalThis.fetch) {
                 if (!response.ok)
                     throw new Error("Widget config request failed.");
                 const config = await response.json();
-                return (typeof config === "object" &&
-                    config !== null &&
-                    "enabled" in config &&
-                    config.enabled === true);
+                if (typeof config !== "object" || config === null) {
+                    throw new Error("Widget config response is invalid.");
+                }
+                return {
+                    enabled: "enabled" in config && config.enabled === true,
+                    orderingEnabled: "orderingEnabled" in config && config.orderingEnabled === true,
+                };
             })
                 .catch(() => {
+                configurationUnavailable = true;
                 warn();
-                return false;
+                return { enabled: false, orderingEnabled: false };
             });
         }
         return configRequest;
     }
     async function send(type) {
-        if (!(await isEnabled()))
+        if (!(await getConfiguration()).enabled)
             return;
         try {
             const response = await fetcher(new URL("/v1/events", baseUrl), {
@@ -557,7 +562,51 @@ function createWidgetAnalytics(script, pageUrl, fetcher = globalThis.fetch) {
             warn();
         }
     }
-    const analytics = { track: (type) => void send(type) };
+    async function submitOrder(order) {
+        if (!(await getConfiguration()).orderingEnabled) {
+            throw new Error("Ordering is unavailable for this site.");
+        }
+        const response = await fetcher(new URL("/v1/orders", baseUrl), {
+            method: "POST",
+            headers: {
+                "content-type": "application/json",
+                "x-site-key": publicKey,
+            },
+            credentials: "omit",
+            referrerPolicy: "no-referrer",
+            cache: "no-store",
+            body: JSON.stringify(order),
+            signal: AbortSignal.timeout(10_000),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok) {
+            const error = typeof result === "object" &&
+                result !== null &&
+                "error" in result &&
+                typeof result.error === "string"
+                ? result.error
+                : "The order could not be submitted.";
+            throw new Error(error);
+        }
+        if (typeof result !== "object" ||
+            result === null ||
+            !("orderPath" in result) ||
+            typeof result.orderPath !== "string") {
+            throw new Error("The order response is invalid.");
+        }
+        return { orderUrl: new URL(result.orderPath, baseUrl).href };
+    }
+    const analytics = {
+        track: (type) => void send(type),
+        isOrderingEnabled: async () => (await getConfiguration()).orderingEnabled,
+        getOrderingAvailability: async () => {
+            const config = await getConfiguration();
+            if (configurationUnavailable)
+                return "unavailable";
+            return config.orderingEnabled ? "enabled" : "disabled";
+        },
+        submitOrder,
+    };
     analytics.track("widget_view");
     return analytics;
 }
@@ -575,7 +624,7 @@ const widgetStyles = `
   [hidden] { display: none !important; }
   button, select { font: inherit; }
   button { cursor: pointer; }
-  button:focus-visible, select:focus-visible, input:focus-visible {
+  button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
     outline: 3px solid #d65b37;
     outline-offset: 3px;
   }
@@ -611,6 +660,12 @@ const widgetStyles = `
     pointer-events: auto;
     position: fixed;
     width: min(440px, calc(100vw - 40px));
+  }
+  .panel-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .head {
     align-items: flex-start;
@@ -676,8 +731,7 @@ const widgetStyles = `
     gap: 8px;
     list-style: none;
     margin: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
+    overflow: visible;
     padding: 10px 24px 20px;
   }
   .item {
@@ -731,6 +785,55 @@ const widgetStyles = `
   .share { background: transparent; color: #254637; }
   .action:hover:not(:disabled) { filter: brightness(.94); }
   .action:disabled { cursor: not-allowed; opacity: .48; }
+  .order-button {
+    background: #254637;
+    color: #fffdf7;
+    grid-column: 1 / -1;
+  }
+  .order-form {
+    border-top: 1px solid #e9e5db;
+    display: grid;
+    gap: 12px;
+    padding: 16px 24px;
+  }
+  .order-form label {
+    color: #42584a;
+    display: grid;
+    font-size: 13px;
+    font-weight: 700;
+    gap: 6px;
+  }
+  .order-form input:not([type="checkbox"]), .order-form textarea {
+    background: #fff;
+    border: 1px solid #cbd2c9;
+    border-radius: 9px;
+    color: #23312a;
+    font: inherit;
+    min-height: 44px;
+    padding: 9px 11px;
+    width: 100%;
+  }
+  .order-form textarea { min-height: 84px; resize: vertical; }
+  .consent-label {
+    align-items: flex-start;
+    display: flex !important;
+    font-weight: 500 !important;
+    gap: 10px !important;
+  }
+  .consent-label input { flex: 0 0 18px; height: 18px; margin: 3px 0 0; width: 18px; }
+  .order-submit {
+    background: #254637;
+    border: 1px solid #254637;
+    border-radius: 10px;
+    color: #fffdf7;
+    font-weight: 700;
+    min-height: 48px;
+    padding: 0 14px;
+  }
+  .order-message { color: #254637; font-size: 13px; margin: 0; }
+  .order-message[role="alert"] { color: #a13727; }
+  .order-link-row { display: flex; gap: 8px; }
+  .order-link-row input { min-width: 0; }
   .message {
     color: #254637;
     font-size: 13px;
@@ -754,6 +857,8 @@ const widgetStyles = `
     .list { padding: 8px 20px 18px; }
     .actions { padding: 14px 20px max(16px, env(safe-area-inset-bottom)); }
     .message { padding: 0 20px 8px; }
+    .order-form { padding: 14px 20px; }
+    .order-link-row { align-items: stretch; flex-direction: column; }
   }
   @media (prefers-reduced-motion: reduce) {
     .trigger { transition: none; }
@@ -835,6 +940,7 @@ function mountWidget(recipe, analytics) {
     const emptyMessage = createElement("p", "empty");
     emptyMessage.textContent = "No ingredient lines were found in this recipe.";
     emptyMessage.hidden = recipe.ingredients.length > 0;
+    const panelBody = createElement("div", "panel-body");
     const message = createElement("p", "message");
     message.setAttribute("role", "status");
     message.setAttribute("aria-live", "polite");
@@ -845,8 +951,62 @@ function mountWidget(recipe, analytics) {
     const shareButton = createElement("button", "action share");
     shareButton.type = "button";
     shareButton.textContent = "Share list";
-    actions.append(copyButton, shareButton);
-    panel.append(head, settings, list, emptyMessage, message, actions);
+    const orderButton = createElement("button", "action order-button");
+    orderButton.type = "button";
+    orderButton.textContent = "Order ingredients";
+    orderButton.hidden = true;
+    actions.append(copyButton, shareButton, orderButton);
+    const orderForm = createElement("form", "order-form");
+    orderForm.hidden = true;
+    const formHeading = createElement("p", "eyebrow");
+    formHeading.textContent = "Request from a local shop";
+    const nameInput = createElement("input");
+    nameInput.type = "text";
+    nameInput.autocomplete = "name";
+    nameInput.maxLength = 120;
+    nameInput.required = true;
+    const nameLabel = createElement("label");
+    nameLabel.textContent = "Your name";
+    nameLabel.append(nameInput);
+    const phoneInput = createElement("input");
+    phoneInput.type = "tel";
+    phoneInput.autocomplete = "tel";
+    phoneInput.maxLength = 32;
+    phoneInput.required = true;
+    const phoneLabel = createElement("label");
+    phoneLabel.textContent = "Phone";
+    phoneLabel.append(phoneInput);
+    const addressInput = createElement("textarea");
+    addressInput.autocomplete = "street-address";
+    addressInput.maxLength = 500;
+    addressInput.required = true;
+    const addressLabel = createElement("label");
+    addressLabel.textContent = "Delivery address";
+    addressLabel.append(addressInput);
+    const consentInput = createElement("input");
+    consentInput.type = "checkbox";
+    consentInput.required = true;
+    const consentLabel = createElement("label", "consent-label");
+    consentLabel.append(consentInput, document.createTextNode("I agree to share my name, phone and address with this shop for this order."));
+    const submitOrderButton = createElement("button", "order-submit");
+    submitOrderButton.type = "submit";
+    submitOrderButton.textContent = "Send order request";
+    const orderMessage = createElement("p", "order-message");
+    orderMessage.setAttribute("role", "status");
+    orderMessage.setAttribute("aria-live", "polite");
+    const orderLinkRow = createElement("div", "order-link-row");
+    orderLinkRow.hidden = true;
+    const orderLinkInput = createElement("input");
+    orderLinkInput.type = "url";
+    orderLinkInput.readOnly = true;
+    orderLinkInput.setAttribute("aria-label", "Private order link");
+    const copyOrderLinkButton = createElement("button", "order-submit");
+    copyOrderLinkButton.type = "button";
+    copyOrderLinkButton.textContent = "Copy link";
+    orderLinkRow.append(orderLinkInput, copyOrderLinkButton);
+    orderForm.append(formHeading, nameLabel, phoneLabel, addressLabel, consentLabel, submitOrderButton, orderMessage, orderLinkRow);
+    panelBody.append(settings, list, emptyMessage, orderForm, message);
+    panel.append(head, panelBody, actions);
     shadow.append(style, backdrop, trigger, panel);
     document.body.append(host);
     const entries = recipe.ingredients.map((line) => ({
@@ -854,6 +1014,25 @@ function mountWidget(recipe, analytics) {
         checked: true,
     }));
     let selectedIndex = 0;
+    let pendingOrderCredentials;
+    if (analytics) {
+        orderButton.hidden = false;
+        orderButton.disabled = true;
+        orderButton.textContent = "Checking shop…";
+        void analytics.getOrderingAvailability().then((availability) => {
+            orderButton.disabled = false;
+            if (availability === "enabled") {
+                orderButton.hidden = false;
+                orderButton.textContent = "Order ingredients";
+            }
+            else {
+                orderButton.hidden = true;
+                if (availability === "unavailable") {
+                    setMessage("Ordering is unavailable right now. You can still copy or share your list.", true);
+                }
+            }
+        });
+    }
     function selectedServing() {
         return servingOptions[selectedIndex];
     }
@@ -904,6 +1083,10 @@ function mountWidget(recipe, analytics) {
         backdrop.hidden = true;
         trigger.setAttribute("aria-expanded", "false");
         trigger.focus();
+    }
+    function setOrderMessage(text, isError = false) {
+        orderMessage.textContent = text;
+        orderMessage.setAttribute("role", isError ? "alert" : "status");
     }
     function openPanel() {
         panel.hidden = false;
@@ -969,6 +1152,59 @@ function mountWidget(recipe, analytics) {
             setMessage("Could not share the list. Try copying it instead.", true);
         }
     }
+    async function submitOrder(event) {
+        event.preventDefault();
+        const chosen = entries.filter((entry) => entry.checked);
+        if (chosen.length === 0) {
+            setOrderMessage("Tick at least one ingredient to order.", true);
+            return;
+        }
+        if (!analytics) {
+            setOrderMessage("Ordering is unavailable. You can still copy or share your list.", true);
+            return;
+        }
+        submitOrderButton.disabled = true;
+        setOrderMessage("Sending your request…");
+        try {
+            if (!pendingOrderCredentials) {
+                const privateBytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
+                pendingOrderCredentials = {
+                    submissionKey: globalThis.crypto.randomUUID(),
+                    privateToken: Array.from(privateBytes, (byte) => byte.toString(16).padStart(2, "0")).join(""),
+                };
+            }
+            const payload = {
+                ...pendingOrderCredentials,
+                name: nameInput.value,
+                phone: phoneInput.value,
+                address: addressInput.value,
+                shareConsent: true,
+                recipeUrl: location.href,
+                recipeName: recipe.title,
+                servings: selectedServing().label,
+                ingredients: chosen.map((entry) => ({
+                    text: scaleIngredient(entry.parsed, selectedServing().multiplier).text,
+                    notAdjusted: isNotAdjusted(entry),
+                })),
+            };
+            const { orderUrl } = await analytics.submitOrder(payload);
+            orderLinkInput.value = orderUrl;
+            pendingOrderCredentials = undefined;
+            orderLinkRow.hidden = false;
+            nameInput.disabled = true;
+            phoneInput.disabled = true;
+            addressInput.disabled = true;
+            consentInput.disabled = true;
+            submitOrderButton.hidden = true;
+            setOrderMessage("Request sent. Save this private link to check or update your order.");
+        }
+        catch (error) {
+            setOrderMessage(`${error instanceof Error ? error.message : "The order could not be submitted."} You can still copy or share your list.`, true);
+        }
+        finally {
+            submitOrderButton.disabled = false;
+        }
+    }
     trigger.addEventListener("click", () => {
         analytics?.track("widget_open");
         openPanel();
@@ -992,6 +1228,24 @@ function mountWidget(recipe, analytics) {
     });
     copyButton.addEventListener("click", () => void copyList());
     shareButton.addEventListener("click", () => void shareList());
+    orderButton.addEventListener("click", () => {
+        orderForm.hidden = !orderForm.hidden;
+        if (!orderForm.hidden) {
+            panelBody.scrollTop = panelBody.scrollHeight;
+            nameInput.focus();
+        }
+    });
+    orderForm.addEventListener("submit", (event) => void submitOrder(event));
+    copyOrderLinkButton.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(orderLinkInput.value);
+            setOrderMessage("Private order link copied. Keep it safe.");
+        }
+        catch (error) {
+            console.error("[Cooksy] Could not copy the private order link.", error);
+            setOrderMessage("Could not copy the link. Select and copy it manually.", true);
+        }
+    });
     panel.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && !panel.hidden) {
             event.preventDefault();
@@ -1000,7 +1254,7 @@ function mountWidget(recipe, analytics) {
         }
         if (event.key !== "Tab" || panel.hidden)
             return;
-        const focusable = Array.from(panel.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled)'));
+        const focusable = Array.from(panel.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea:not(:disabled)')).filter((element) => !element.closest("[hidden]"));
         if (focusable.length === 0)
             return;
         const first = focusable[0];
