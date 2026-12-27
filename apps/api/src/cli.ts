@@ -7,6 +7,11 @@ import {
   deleteOrderPersonalDetails,
   rotateShopPrivateToken,
 } from "./orders.ts";
+import {
+  createDashboardLink,
+  replaceDashboardLink,
+  revokeDashboardLink,
+} from "./dashboard.ts";
 
 function parseOptions(args: string[]): Map<string, string[]> {
   const options = new Map<string, string[]>();
@@ -119,6 +124,44 @@ async function run(): Promise<void> {
     console.log(`New private shop link: ${new URL(`/shop/#${result.privateToken}`, baseUrl).href}`);
     return;
   }
+  if (
+    command === "dashboard:add" ||
+    command === "dashboard:replace-link"
+  ) {
+    allowOnly(options, ["--site-key"]);
+    const baseUrl = new URL(
+      process.env.PUBLIC_BASE_URL ??
+        `http://localhost:${process.env.API_PORT ?? "3000"}`,
+    );
+    if (
+      !["http:", "https:"].includes(baseUrl.protocol) ||
+      baseUrl.username ||
+      baseUrl.password ||
+      baseUrl.pathname !== "/" ||
+      baseUrl.search ||
+      baseUrl.hash ||
+      (baseUrl.protocol !== "https:" &&
+        !["localhost", "127.0.0.1", "::1"].includes(baseUrl.hostname))
+    ) {
+      throw new InputError(
+        "PUBLIC_BASE_URL must be an HTTPS origin, or an HTTP localhost origin for development.",
+      );
+    }
+    const publicKey = oneOption(options, "--site-key");
+    const result = command === "dashboard:add"
+      ? await createDashboardLink(prisma, publicKey)
+      : await replaceDashboardLink(prisma, publicKey);
+    console.log(
+      `Dashboard link (save it now): ${new URL(`/dashboard/#${result.privateToken}`, baseUrl).href}`,
+    );
+    return;
+  }
+  if (command === "dashboard:revoke-link") {
+    allowOnly(options, ["--site-key"]);
+    await revokeDashboardLink(prisma, oneOption(options, "--site-key"));
+    console.log("Dashboard link revoked.");
+    return;
+  }
   if (command === "order:delete-personal-details") {
     allowOnly(options, ["--order-id"]);
     const orderId = oneOption(options, "--order-id");
@@ -145,7 +188,7 @@ async function run(): Promise<void> {
     return;
   }
   throw new InputError(
-    "Usage: site:add --name <name> --domain <domain> [--domain <domain>] | shop:add --site-key <key> --name <name> | shop:rotate-link --site-key <key> | order:delete-personal-details --order-id <id> | report --site-key <key>",
+    "Usage: site:add --name <name> --domain <domain> [--domain <domain>] | shop:add --site-key <key> --name <name> | shop:rotate-link --site-key <key> | dashboard:add --site-key <key> | dashboard:replace-link --site-key <key> | dashboard:revoke-link --site-key <key> | order:delete-personal-details --order-id <id> | report --site-key <key>",
   );
 }
 

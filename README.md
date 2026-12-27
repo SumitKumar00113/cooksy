@@ -126,8 +126,8 @@ Other `apps/` services remain unchanged.
    Each recipe row counts distinct page views with a view, an open, and a
    copy/share action. Repeated copies or shares on one page-view count once.
    Orders are not included in analytics. See [docs/API.md](docs/API.md) for the
-   private shop/order pages, allowed status transitions, and the command to
-   delete an order's personal details.
+   private shop/order/dashboard pages, allowed status transitions, and
+   commands for private dashboard links and deleting an order's personal details.
 
 ### Tests and type checks
 
@@ -141,8 +141,8 @@ corepack pnpm typecheck
 ```
 
 The API tests create unique temporary sites and remove only those records;
-they do not reset the database. To run the browser regression test for accepting
-a shop price, install Playwright's Chromium once and run:
+they do not reset the database. To run the browser tests for the order page and
+private dashboard, install Playwright's Chromium once and run:
 
 ```sh
 corepack pnpm --filter @cooksy/api exec playwright install chromium

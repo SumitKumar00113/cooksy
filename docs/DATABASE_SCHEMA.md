@@ -2,7 +2,8 @@
 
 The Prisma schema is `apps/api/prisma/schema.prisma`.
 
-- `sites`: site name and public site key.
+- `sites`: site name and public site key, plus only the SHA-256 hash of an
+  active dashboard private-link token.
 - `site_domains`: exact allowed hostnames per site, cascade-deleted with the
   site.
 - `events`: globally unique event ID, temporary page-view ID, site foreign
@@ -19,7 +20,11 @@ The Prisma schema is `apps/api/prisma/schema.prisma`.
 
 Indexes support time-window and per-site/per-recipe reporting as well as
 shop-scoped order lists and duplicate-submission prevention. Report queries
-always filter by site ID and count distinct page-view IDs for each metric.
-Run `corepack pnpm --filter @cooksy/api db:migrate` to apply additive local
+always filter by site ID and count distinct page-view IDs for each event
+metric. The dashboard also counts orders by site, creation time, and current
+status without selecting contact fields.
+
+Run `corepack pnpm --filter @cooksy/api db:migrate` for local development or
+`corepack pnpm --filter @cooksy/api db:deploy` to apply pending additive
 migrations after setting `DATABASE_URL` in `.env`. Migrations do not reset
 existing data.

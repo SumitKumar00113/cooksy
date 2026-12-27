@@ -11,9 +11,13 @@
     "test:browser": "playwright test --config playwright.config.ts",
     "db:generate": "prisma generate --schema prisma/schema.prisma",
     "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
+    "db:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
     "site:add": "node --env-file=../../.env --experimental-strip-types src/cli.ts site:add",
     "shop:add": "node --env-file=../../.env --experimental-strip-types src/cli.ts shop:add",
     "shop:rotate-link": "node --env-file=../../.env --experimental-strip-types src/cli.ts shop:rotate-link",
+    "dashboard:add": "node --env-file=../../.env --experimental-strip-types src/cli.ts dashboard:add",
+    "dashboard:replace-link": "node --env-file=../../.env --experimental-strip-types src/cli.ts dashboard:replace-link",
+    "dashboard:revoke-link": "node --env-file=../../.env --experimental-strip-types src/cli.ts dashboard:revoke-link",
     "order:delete-personal-details": "node --env-file=../../.env --experimental-strip-types src/cli.ts order:delete-personal-details",
     "report": "node --env-file=../../.env --experimental-strip-types src/cli.ts report"
   },

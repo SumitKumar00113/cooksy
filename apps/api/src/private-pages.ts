@@ -20,7 +20,7 @@ const pageStyles = `
   input{font:inherit;min-height:46px;border:1px solid #aeb8ae;border-radius:8px;padding:8px 12px;width:100%}
   button{font:inherit;font-weight:700;min-height:48px;border:1px solid var(--green);border-radius:9px;background:var(--green);color:white;padding:9px 16px;cursor:pointer}
   button.secondary{background:transparent;color:var(--green)}
-  button:hover:not(:disabled){filter:brightness(.94)}button:focus-visible,input:focus-visible{outline:3px solid #d65b37;outline-offset:3px}
+  button:hover:not(:disabled){filter:brightness(.94)}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #d65b37;outline-offset:3px}
   button:disabled{cursor:wait;opacity:.7}
   [role=alert]{color:#a13727}.price{font-size:clamp(24px,5vw,30px);font-weight:750}
   .empty{color:var(--muted);padding:24px;background:#fff;border:1px solid var(--line);border-radius:12px}
@@ -37,6 +37,29 @@ const pageStyles = `
   .order-actions button{width:100%}
   .qr-code{border:1px solid var(--line);border-radius:12px;margin:24px auto 0;padding:12px;width:max-content;max-width:100%}
   .qr-code svg{display:block;width:min(160px,52vw);height:auto;aspect-ratio:1}
+  .dashboard-header{display:flex;align-items:flex-end;justify-content:space-between;gap:20px}
+  .dashboard-period{display:grid;gap:6px;min-width:150px}
+  .dashboard-period label{margin:0}
+  .dashboard-period select{font:inherit;min-height:46px;border:1px solid #aeb8ae;border-radius:8px;background:white;padding:8px 12px}
+  .dashboard-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0}
+  .dashboard-card,.dashboard-section{background:white;border:1px solid var(--line);border-radius:14px;padding:18px}
+  .dashboard-card p{margin:0}
+  .dashboard-card-label{color:var(--muted);font-size:14px}
+  .dashboard-value{font-size:clamp(27px,5vw,36px);font-weight:750;line-height:1.2;margin:7px 0!important;overflow-wrap:anywhere}
+  .dashboard-detail{color:var(--muted);font-size:13px}
+  .dashboard-section{margin:18px 0}
+  .dashboard-section h2{margin:0 0 14px}
+  .status-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+  .status-card{border-radius:10px;background:#f6f5ef;padding:12px}
+  .status-card span{display:block;color:var(--muted);font-size:13px;text-transform:capitalize}
+  .status-card strong{font-size:22px}
+  .recipe-list{list-style:none;margin:0;padding:0}
+  .recipe-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;border-top:1px solid var(--line);padding:12px 0}
+  .recipe-row:first-child{border-top:0;padding-top:0}
+  .recipe-url{min-width:0;overflow-wrap:anywhere}
+  .recipe-views{white-space:nowrap;font-weight:700}
+  .dashboard-empty{padding:14px;background:#f6f5ef;border-radius:10px;color:var(--muted)}
+  @media(max-width:600px){.dashboard-header{align-items:stretch;flex-direction:column;gap:12px}.dashboard-period{width:100%}.dashboard-grid{grid-template-columns:1fr;gap:9px}.dashboard-card{padding:15px}.dashboard-section{padding:16px}.status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-value{font-size:30px}}
   @media(max-width:600px){main{width:calc(100% - 24px)}.order{padding:18px}.row{flex-direction:column;gap:6px}}
   @media print{
     @page{size:A4;margin:16mm}
@@ -373,6 +396,134 @@ export function renderOrderPage(): string {
     }
     void load();`;
   return pageDocument("Cooksy · Order update", content, script);
+}
+
+export function renderDashboardPage(): string {
+  const content = `
+    <header class="dashboard-header">
+      <div>
+        <p class="muted">COOKSY · PRIVATE SITE DASHBOARD</p>
+        <h1 id="site-name">Site dashboard</h1>
+        <p class="muted">Unique page views and orders for your site.</p>
+      </div>
+      <div class="dashboard-period">
+        <label for="period">Reporting period</label>
+        <select id="period">
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
+      </div>
+    </header>
+    <p id="message" class="message" role="status" aria-live="polite">Loading dashboard…</p>
+    <section id="metrics" class="dashboard-grid" aria-label="Activity metrics"></section>
+    <p id="empty" class="dashboard-empty" hidden></p>
+    <section class="dashboard-section" aria-labelledby="orders-heading">
+      <h2 id="orders-heading">Orders by status</h2>
+      <div id="orders" class="status-grid" aria-live="polite"></div>
+    </section>
+    <section class="dashboard-section" aria-labelledby="recipes-heading">
+      <h2 id="recipes-heading">Top recipes</h2>
+      <ol id="recipes" class="recipe-list"></ol>
+    </section>`;
+  const script = `
+    const token=location.hash.slice(1);
+    const period=document.querySelector("#period");
+    const message=document.querySelector("#message");
+    const metricsRoot=document.querySelector("#metrics");
+    const ordersRoot=document.querySelector("#orders");
+    const recipesRoot=document.querySelector("#recipes");
+    const empty=document.querySelector("#empty");
+    const statuses=["requested","priced","accepted","delivered","rejected","cancelled"];
+    const numberFormat=new Intl.NumberFormat();
+    function element(tag,text,className){
+      const node=document.createElement(tag);
+      if(text!==undefined)node.textContent=text;
+      if(className)node.className=className;
+      return node;
+    }
+    function metric(label,value,detail){
+      const card=element("article",undefined,"dashboard-card");
+      card.append(element("p",label,"dashboard-card-label"));
+      card.append(element("p",value,"dashboard-value"));
+      card.append(element("p",detail,"dashboard-detail"));
+      return card;
+    }
+    function clearDashboard(){
+      metricsRoot.replaceChildren();
+      ordersRoot.replaceChildren();
+      recipesRoot.replaceChildren();
+      empty.hidden=true;
+      empty.textContent="";
+    }
+    function render(data){
+      document.querySelector("#site-name").textContent=data.siteName+" dashboard";
+      const values=data.metrics;
+      metricsRoot.append(
+        metric("Page views",numberFormat.format(values.pageViews),"Unique page views"),
+        metric("Opens",numberFormat.format(values.opens),"Unique page views with an open"),
+        metric("Copy / share of opens",formatPercent(values.copySharePercent),numberFormat.format(values.copySharePageViews)+" unique page views · "+numberFormat.format(values.opens)+" opens")
+      );
+      for(const status of statuses){
+        const card=element("div",undefined,"status-card");
+        card.append(element("span",status),element("strong",numberFormat.format(data.orders[status])));
+        ordersRoot.append(card);
+      }
+      if(data.topRecipes.length===0){
+        recipesRoot.append(element("li","No tracked recipe views in this period.","dashboard-empty"));
+      }else{
+        for(const recipe of data.topRecipes){
+          const row=element("li",undefined,"recipe-row");
+          row.append(element("span",recipe.recipeUrl,"recipe-url"));
+          row.append(element("span",numberFormat.format(recipe.pageViews),"recipe-views"));
+          recipesRoot.append(row);
+        }
+      }
+      const totalOrders=statuses.reduce((sum,status)=>sum+data.orders[status],0);
+      if(values.pageViews===0&&values.opens===0&&values.copySharePageViews===0&&totalOrders===0){
+        empty.textContent="No activity or orders during this period yet.";
+        empty.hidden=false;
+      }
+    }
+    function formatPercent(value){
+      return new Intl.NumberFormat(undefined,{maximumFractionDigits:1}).format(value)+"%";
+    }
+    async function load(){
+      clearDashboard();
+      message.setAttribute("role","status");
+      message.textContent="Loading dashboard…";
+      period.disabled=true;
+      try{
+        const response=await fetch("/v1/dashboard?days="+encodeURIComponent(period.value),{
+          headers:{"x-dashboard-token":token},
+          cache:"no-store",
+          credentials:"omit",
+          referrerPolicy:"no-referrer"
+        });
+        let data;
+        try{
+          data=await response.json();
+        }catch{
+          throw new Error("The dashboard response could not be read. Try again.");
+        }
+        if(!response.ok)throw new Error(data.error||"The dashboard could not be loaded.");
+        render(data);
+        message.textContent="";
+      }catch(error){
+        message.setAttribute("role","alert");
+        message.textContent=error instanceof TypeError
+          ?"Could not reach the dashboard. Check your connection and try again."
+          :error instanceof Error?error.message:"The dashboard could not be loaded. Try again.";
+        const retry=element("button","Try again");
+        retry.type="button";
+        retry.addEventListener("click",()=>void load());
+        metricsRoot.append(retry);
+      }finally{
+        period.disabled=false;
+      }
+    }
+    period.addEventListener("change",()=>void load());
+    void load();`;
+  return pageDocument("Cooksy · Site dashboard", content, script);
 }
 
 function escapeHtml(value: string): string {

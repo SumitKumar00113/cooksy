@@ -130,3 +130,38 @@ corepack pnpm --filter @cooksy/api order:delete-personal-details -- --order-id "
 
 Order integration tests use the configured PostgreSQL database and clean up
 only the test sites they create; they do not reset the database.
+
+## Private read-only dashboard
+
+Create a private dashboard link for a site:
+
+```sh
+corepack pnpm --filter @cooksy/api dashboard:add -- --site-key "cooksy_pk_..."
+```
+
+The command prints the URL once; save it privately. The token is in the URL
+fragment and only its SHA-256 hash is stored. Replace a lost or disclosed link
+with a new one (which immediately invalidates the old link):
+
+```sh
+corepack pnpm --filter @cooksy/api dashboard:replace-link -- --site-key "cooksy_pk_..."
+```
+
+Revoke the active link without creating another:
+
+```sh
+corepack pnpm --filter @cooksy/api dashboard:revoke-link -- --site-key "cooksy_pk_..."
+```
+
+The dashboard page is `/dashboard/`. Its page script sends the fragment token
+in the `X-Dashboard-Token` header to `GET /v1/dashboard?days=7` or
+`GET /v1/dashboard?days=30`. The periods roll up to the current time. Page
+views, opens and copy/share are counted once per page-view ID. Copy/share is
+shown as a percentage of opens, and is `0%` when there are no opens. Orders are
+counted by creation time in the period and grouped by their current status;
+recipe rankings use unique page views. Responses contain no customer contact
+details or private order links. The API reads and checks the active token on
+each request, so revoked and replaced links stop authorizing immediately.
+
+Dashboard browser and integration tests require PostgreSQL and clean up only
+the unique test sites they create; they do not reset the database.

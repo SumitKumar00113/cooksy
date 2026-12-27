@@ -1,6 +1,6 @@
 # PRD: Shop This Recipe widget
 
-Version 0.4 · 25 December 2026
+Version 0.5 · 27 December 2026
 
 Shop This Recipe is a widget that turns a recipe on a website into an adjustable, shareable shopping list. Version 1 aims to get one real recipe site using it.
 
@@ -22,7 +22,8 @@ Shop This Recipe is a widget that turns a recipe on a website into an adjustable
 | 1. Demo | Widget on a demo page, rule-based parsing, no backend | Several food bloggers have seen it |
 | 2. Pilot | Events, AI fallback, site key added by hand | One site has installed it |
 | 3. Local-shop ordering | Private, test-shop order flow using the widget and existing API | The order lifecycle and access controls pass PostgreSQL integration tests |
-| 4. Expand | Publisher self-service and dashboard | Readers use the list |
+| 4. Read-only dashboard | Private, site-scoped dashboard using the existing API | Metrics, private-link access, and browser tests pass |
+| 5. Expand | Publisher self-service and broader rollout | Readers use the list |
 
 ## 4. Version 1 requirements
 
@@ -47,6 +48,13 @@ Shop This Recipe is a widget that turns a recipe on a website into an adjustable
 | F17 | Keep copy and share working when ordering is disabled or unavailable | 3 | Must |
 | F18 | Verify the order flow, invalid status changes, duplicate submissions, and cross-shop access with PostgreSQL integration tests | 3 | Must |
 | F19 | Let readers copy their private order link and see order status and rupee price; let the operator delete an order’s personal details by command | 3 | Must |
+| F20 | Create a long, random private dashboard link per site by command; store only its hash, and allow the operator to revoke or replace it by command | 4 | Must |
+| F21 | Show site-scoped page views, opens, copy/share activity, order counts by current status, and top recipes for the last 7 or 30 days | 4 | Must |
+| F22 | Count each page view once per page-view ID for each event metric, regardless of repeated copy/share actions | 4 | Must |
+| F23 | Never expose customer names, phones, addresses, or private order links in dashboard responses or pages | 4 | Must |
+| F24 | Protect dashboard pages and data endpoints with private-link authentication and the shop page’s no-referrer/noindex protections; prevent cross-site access | 4 | Must |
+| F25 | Make the read-only dashboard usable on phones, with clear loading, empty, and error states | 4 | Must |
+| F26 | Verify dashboard counts, site separation, invalid and revoked links with PostgreSQL tests, and verify the page in a browser | 4 | Must |
 
 ### Phase 3: local-shop order flow
 
@@ -85,6 +93,35 @@ payment processing, SMS, WhatsApp APIs, or user accounts. Ordering is shown
 only when enabled for the site. Ordering failures must not prevent copying or
 sharing a list.
 
+### Phase 4: read-only site dashboard
+
+An operator creates a private dashboard link for a site with a command. The
+link contains a long, random token; the API stores only its hash. Commands can
+revoke a link or replace it with a new token, invalidating the previous link.
+The dashboard requires no account, password, or cookie.
+
+The site owner opens the link, whose token is kept in the URL fragment, and can
+select a rolling 7- or 30-day period ending now. The dashboard shows unique
+page views, opens, copy/share activity, orders by their current status, and top
+recipes. Event metrics count a page view once per page-view ID; repeated
+copy/share events on that page view do not inflate the counts. Show
+copy/share as a percentage of unique opens, using 0 when there are no opens.
+Top recipes are ranked by unique page views. Order counts include orders
+created in the selected period and group them by current status.
+
+Dashboard data is scoped to the link’s site on the server. Do not include
+customer names, phone numbers, addresses, or private order links in dashboard
+responses, page markup, analytics, or logs. Use the shop page’s private-page
+protections (including no-referrer and noindex headers), and provide useful
+loading, empty, and error states on phone-sized screens. The dashboard is
+read-only; it does not change orders or analytics.
+
+Verify count semantics, invalid and revoked links, and cross-site isolation
+with PostgreSQL integration tests, plus a browser test of the private
+dashboard. Reuse the existing API and browser-test tooling; ask before adding
+any dependencies. Creating or replacing a link prints the new link once;
+revocation and replacement invalidate the previous token immediately.
+
 ## 5. Rules
 
 - Keep the original ingredient line available. If parsing is uncertain, show it unchanged.
@@ -97,8 +134,8 @@ sharing a list.
 ## 6. Technical approach
 
 - **Widget:** TypeScript and Shadow DOM, under 30 KB compressed, loaded asynchronously, usable within 2 seconds on typical 4G.
-- **Backend (from phase 2):** one Node.js service with PostgreSQL; extend the existing `apps/api` for ordering rather than adding a service.
-- **Endpoints:** get widget configuration, parse ingredients, record events, and support the order lifecycle and private shop/order pages.
+- **Backend (from phase 2):** one Node.js service with PostgreSQL; extend the existing `apps/api` for ordering and dashboards rather than adding a service.
+- **Endpoints:** get widget configuration, parse ingredients, record events, and support the order lifecycle plus private shop, order, and dashboard pages.
 - **Security:** HTTPS, domain allowlist, rate limits and a hard AI spending cap. A script can fake a domain, so the allowlist alone is not protection.
 - **Privacy:** no accounts or cookies. A temporary ID for each page view links one visit’s events. Review Indian data protection duties before launch.
 - **Recipe identity:** site plus page address without tracking parameters.
@@ -128,7 +165,7 @@ These are proposed targets for the pilot. Run it for at least 4 weeks and until 
 
 ## 9. Later, only if readers use the list
 
-- Publisher registration, domain verification, key rotation and dashboard.
+- Publisher registration and self-service domain verification.
 - WordPress plugin.
 - Grocery links or cart handoff, subject to the grocer’s approval.
 - Savings goals as tracking only, with no money held.

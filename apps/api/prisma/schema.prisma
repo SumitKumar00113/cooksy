@@ -29,6 +29,7 @@ model Site {
   publicKey       String       @unique @map("public_key") @db.VarChar(80)
   createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   orderingEnabled Boolean      @default(false) @map("ordering_enabled")
+  dashboardTokenHash String?   @unique @map("dashboard_token_hash") @db.VarChar(64)
   domains         SiteDomain[]
   events          Event[]
   shop            Shop?

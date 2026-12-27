@@ -19,7 +19,9 @@ import {
   rejectShopOrder,
   setOrderPrice,
 } from "./orders.ts";
+import { getDashboardSummary, parseDashboardPeriod } from "./dashboard.ts";
 import {
+  renderDashboardPage,
   renderOrderPage,
   renderPrintSheet,
   renderShopPage,
@@ -189,8 +191,10 @@ export function createApiServer(
 
     try {
       let pathname: string;
+      let requestUrl: URL;
       try {
-        pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+        requestUrl = new URL(request.url ?? "/", "http://localhost");
+        pathname = requestUrl.pathname;
       } catch {
         throw new HttpError(400, "Request path is invalid.");
       }
@@ -198,8 +202,10 @@ export function createApiServer(
       if (
         pathname === "/shop/" ||
         pathname === "/order/" ||
+        pathname === "/dashboard/" ||
         pathname.startsWith("/v1/orders") ||
-        pathname.startsWith("/v1/shop/")
+        pathname.startsWith("/v1/shop/") ||
+        pathname.startsWith("/v1/dashboard")
       ) {
         setPrivatePageHeaders(response);
       }
@@ -211,6 +217,30 @@ export function createApiServer(
 
       if (request.method === "GET" && pathname === "/order/") {
         sendPrivateHtml(response, renderOrderPage());
+        return;
+      }
+
+      if (request.method === "GET" && pathname === "/dashboard/") {
+        sendPrivateHtml(response, renderDashboardPage());
+        return;
+      }
+
+      if (request.method === "GET" && pathname === "/v1/dashboard") {
+        const periods = requestUrl.searchParams.getAll("days");
+        if (periods.length > 1) {
+          throw new InputError("Choose a 7- or 30-day dashboard period.");
+        }
+        const periodDays = parseDashboardPeriod(periods[0] ?? null);
+        const privateToken = requirePrivateTokenHeader(
+          request,
+          "x-dashboard-token",
+        );
+        const summary = await getDashboardSummary(
+          database,
+          privateToken,
+          periodDays,
+        );
+        sendPrivateJson(response, 200, summary);
         return;
       }
 
